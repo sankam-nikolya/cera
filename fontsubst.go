@@ -13,6 +13,7 @@ import (
 	"github.com/go-opentype/fonts/cousine"
 	"github.com/go-opentype/fonts/tinos"
 	"github.com/go-opentype/opentype"
+	"github.com/timzifer/cera/internal/cmap"
 	"github.com/timzifer/cera/internal/pdf"
 	"github.com/timzifer/cera/internal/pdffont"
 
@@ -200,8 +201,8 @@ func (f *Font) substitute(d *Document) {
 		}
 	}
 	if f.composite() {
-		// Glyphs addressed by number: a stand-in draws them only when the
-		// document's ToUnicode map says which characters they are.
+		// Glyphs addressed by number: a stand-in draws them only when it is
+		// known which characters they are.
 		f.compositeStandIn(d, req)
 		return
 	}
@@ -608,17 +609,15 @@ func (f *Font) standIn(req FontRequest, stretch float64) {
 	}
 }
 
-// compositeStandIn gives a composite font with Identity codes and a
-// ToUnicode map, such as a Word document's Arial left out of the file, the
-// stand-in of its family with the widest repertoire. A stand-in that has
-// not even half of the characters (CJK) is none.
+// compositeStandIn gives a composite font the stand-in of its family with
+// the widest repertoire, when the characters its codes show are known:
+// from the character collection of a CJK font, or for Identity codes from
+// the document's ToUnicode map, as of a Word document's Arial left out of
+// the file. The stand-ins have no CJK characters; those stay undrawn and
+// are counted as before (partial).
 func (f *Font) compositeStandIn(d *Document, req FontRequest) {
-	if f.vertical || f.cmap == nil || !f.cmap.IsIdentity() || !f.hasToUnicode {
-		return
-	}
-	switch strings.ToLower(f.ordering) {
-	case "", "identity", "ucs":
-	default:
+	collection := cmap.Collection(f.ordering) != ""
+	if f.cmap == nil || !collection && (!f.cmap.IsIdentity() || !f.hasToUnicode) {
 		return
 	}
 	c := classOf(req)
@@ -637,21 +636,23 @@ func (f *Font) compositeStandIn(d *Document, req FontRequest) {
 	if p == nil {
 		return
 	}
-	has, lacks := 0, 0
-	for s := range f.pdf.UnicodeText() {
-		r, _ := utf8.DecodeRuneInString(s)
-		if gid, ok := p.GlyphIndex(r); ok && gid != 0 {
-			has++
-		} else {
-			lacks++
+	drawable := collection
+	if !drawable {
+		for s := range f.pdf.UnicodeText() {
+			r, _ := utf8.DecodeRuneInString(s)
+			if gid, ok := p.GlyphIndex(r); ok && gid != 0 {
+				drawable = true
+				break
+			}
 		}
 	}
-	if has <= lacks {
+	if !drawable {
 		return
 	}
 	f.attach(p)
 	f.substituted = true
 	f.byUnicode = true
+	f.partial = true
 	f.bolden = fam[i].bolden
 	if c.stretch > 0 {
 		f.stretch = c.stretch

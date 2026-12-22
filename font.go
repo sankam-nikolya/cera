@@ -77,6 +77,10 @@ type Font struct {
 	// provider's stand-in for a composite font): CIDs find their glyphs
 	// through the characters they stand for.
 	byUnicode bool
+	// partial says the program stands in for a composite font without
+	// having all its characters: what it lacks is left out, not drawn as
+	// its glyph 0.
+	partial bool
 	// vertical is a composite font written top to bottom (WMode 1), with
 	// its default and per-CID vertical metrics (/DW2, /W2).
 	vertical bool
@@ -394,6 +398,9 @@ func (f *Font) glyph(code int) (gid opentype.GlyphIndex, outline *Path) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	gid = f.glyphIndex(code)
+	if f.partial && gid == 0 {
+		return 0, nil
+	}
 	if p, ok := f.outlines[gid]; ok {
 		return gid, p
 	}
